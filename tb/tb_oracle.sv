@@ -21,5 +21,32 @@ module tb_oracle;
         $fatal(1,"x%0d got=%h expected=%h",i,dut.u_rf.regs[i],expected[i]);
     $display("PASS: full register state"); $finish;
   end
+  // Sample the control decision before the edge and check its effect
+  // after the pipeline registers update.
+  always @(posedge clk) begin
+    if (!rst) begin
+      if (dut.flush_ifid) begin
+        automatic_check_redirect(dut.pc_next);
+      end else if (dut.load_use_hazard) begin
+        automatic_check_stall(pc, dut.ifid_pc, dut.ifid_instr);
+      end
+    end
+  end
+
+  task automatic automatic_check_redirect(input reg [31:0] target);
+    #1;
+    if (pc !== target || dut.ifid_valid || dut.idex_valid ||
+        dut.idex_regwrite || dut.idex_is_store)
+      $fatal(1,"redirect failed to squash younger stages");
+  endtask
+
+  task automatic automatic_check_stall(input reg [31:0] held_pc, held_id_pc, held_insn);
+    #1;
+    if (pc !== held_pc || dut.ifid_pc !== held_id_pc ||
+        dut.ifid_instr !== held_insn || !dut.ifid_valid || dut.idex_valid ||
+        dut.idex_regwrite || dut.idex_is_store || !dut.exmem_is_load)
+      $fatal(1,"load-use interlock failed to hold decode and advance load");
+  endtask
+
   initial begin #20000; $fatal(1,"oracle watchdog"); end
 endmodule

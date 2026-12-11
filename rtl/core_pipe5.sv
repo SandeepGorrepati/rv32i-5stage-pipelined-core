@@ -54,6 +54,8 @@ module core_pipe5 #(
   wire [31:0] imm_j_d = {{11{ifid_instr[31]}}, ifid_instr[31], ifid_instr[19:12],
                          ifid_instr[20], ifid_instr[30:21], 1'b0};
 
+  wire [31:0] imm_u_d = {ifid_instr[31:12], 12'b0};
+
   // Explicit subset legality prevents unsupported encodings from silently
   // executing as a different instruction (e.g. LB as LW, MUL as ADD).
   wire decode_legal =
@@ -64,7 +66,8 @@ module core_pipe5 #(
     ((op_d == 7'h03) && (f3_d == 2)) ||
     ((op_d == 7'h23) && (f3_d == 2)) ||
     ((op_d == 7'h63) && (f3_d != 2) && (f3_d != 3)) ||
-    (op_d == 7'h6f);
+    (op_d == 7'h6f) || ((op_d == 7'h67) && (f3_d == 0)) ||
+    (op_d == 7'h37) || (op_d == 7'h17);
 
   wire [31:0] rf_rd1, rf_rd2;
 
@@ -102,6 +105,8 @@ module core_pipe5 #(
   reg        idex_is_store;
   reg        idex_is_branch;
   reg        idex_is_jal;
+  reg        idex_is_jalr;
+  reg        idex_alu_pc;
   reg        idex_alu_imm;
   reg [3:0]  idex_alu_op;
 
@@ -140,7 +145,7 @@ module core_pipe5 #(
   wire load_use_hazard;
 
   hazard_detection_unit u_hazard_detection (
-    .op_d(op_d),
+    .op_d(ifid_valid && decode_legal ? op_d : 7'b0),
     .idex_is_load(idex_is_load),
     .idex_rd(idex_rd),
     .rs1_d(rs1_d),
@@ -170,7 +175,7 @@ module core_pipe5 #(
   );
 
   // ---------------- Execute / ALU ----------------
-  wire [31:0] ex_a   = ex_rs1_fwd;
+  wire [31:0] ex_a   = idex_alu_pc ? idex_pc : ex_rs1_fwd;
   wire [31:0] ex_b   = idex_alu_imm ? idex_imm : ex_rs2_fwd;
   wire [31:0] ex_alu;
   wire        ex_zero_unused;
@@ -203,6 +208,7 @@ module core_pipe5 #(
 
   wire [31:0] ex_branch_tgt = idex_pc + idex_imm;
   wire [31:0] ex_jal_tgt    = idex_pc + idex_imm;
+  wire [31:0] ex_jalr_tgt   = ex_alu & 32'hffff_fffe;
   wire [31:0] ex_pc_plus4   = idex_pc + 4;
 
   // ---------------- Control redirect ----------------
@@ -223,8 +229,8 @@ module core_pipe5 #(
       flush_ifid = 1;
     end
 
-    if (idex_is_jal) begin
-      pc_next    = ex_jal_tgt;
+    if (idex_is_jal || idex_is_jalr) begin
+      pc_next    = idex_is_jalr ? ex_jalr_tgt : ex_jal_tgt;
       flush_ifid = 1;
     end
   end
@@ -266,6 +272,8 @@ module core_pipe5 #(
       idex_is_store <= 0;
       idex_is_branch <= 0;
       idex_is_jal <= 0;
+      idex_is_jalr <= 0;
+      idex_alu_pc <= 0;
       idex_alu_imm <= 0;
       idex_alu_op <= ALU_ADD;
 
@@ -306,7 +314,7 @@ module core_pipe5 #(
       exmem_regwrite   <= idex_regwrite;
       exmem_is_load    <= idex_is_load;
       exmem_is_store   <= idex_is_store;
-      exmem_wb_data    <= idex_is_jal ? ex_pc_plus4 : ex_alu;
+      exmem_wb_data    <= (idex_is_jal || idex_is_jalr) ? ex_pc_plus4 : ex_alu;
 
       // ID stage -> ID/EX
       if (load_use_hazard || flush_ifid) begin
@@ -324,6 +332,8 @@ module core_pipe5 #(
         idex_is_store  <= 0;
         idex_is_branch <= 0;
         idex_is_jal    <= 0;
+        idex_is_jalr   <= 0;
+        idex_alu_pc    <= 0;
         idex_alu_imm   <= 0;
         idex_alu_op    <= ALU_ADD;
       end
@@ -342,6 +352,8 @@ module core_pipe5 #(
         idex_is_store  <= 0;
         idex_is_branch <= 0;
         idex_is_jal    <= 0;
+        idex_is_jalr   <= 0;
+        idex_alu_pc    <= 0;
         idex_alu_imm   <= 0;
         idex_alu_op    <= ALU_ADD;
         idex_imm       <= imm_i_d;
@@ -411,6 +423,24 @@ module core_pipe5 #(
             idex_is_branch <= 1;
             idex_imm       <= imm_b_d;
             idex_alu_op    <= ALU_SUB;
+          end
+
+          // LUI adds the upper immediate to x0. AUIPC uses the current
+          // instruction's PC as the ALU base and forwards the ALU result.
+          7'h37, 7'h17: begin
+            idex_regwrite <= 1;
+            idex_rs1      <= 0;
+            idex_rs1_val  <= 0;
+            idex_alu_imm  <= 1;
+            idex_alu_pc   <= (op_d == 7'h17);
+            idex_imm      <= imm_u_d;
+          end
+
+          // JALR uses the forwarded rs1 and signed I immediate.
+          7'h67: begin
+            idex_regwrite <= 1;
+            idex_is_jalr  <= 1;
+            idex_alu_imm  <= 1;
           end
 
           // JAL

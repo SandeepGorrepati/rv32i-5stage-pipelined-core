@@ -1,5 +1,6 @@
 """Generate dependency-heavy RV32I-subset programs with a Python oracle."""
 from pathlib import Path
+import os
 import random
 import subprocess
 
@@ -7,18 +8,40 @@ ROOT=Path(__file__).resolve().parents[1]
 MASK=(1<<32)-1
 def signed(v): return v if v<1<<31 else v-(1<<32)
 def addi(rd,rs,imm): return ((imm&4095)<<20)|(rs<<15)|(rd<<7)|0x13
+def upper(op, rd, immediate):
+    return (immediate << 12) | (rd << 7) | op
+
+def jalr(rd, rs, offset):
+    return ((offset & 4095) << 20) | (rs << 15) | (rd << 7) | 0x67
+
 def branch(f3):
     # rs1=x1, rs2=x2, offset=8
     return (2<<20)|(1<<15)|(f3<<12)|(8<<7)|0x63
 
 def execute(program):
-    regs=[0]*32; pc=0; count=0
-    while pc < (len(program)-1)*4:
+    regs=[0]*32; memory={}; pc=0; count=0
+    terminal = (len(program) - 1) * 4
+    while pc != terminal:
+        if not (0 <= pc < terminal) or pc % 4:
+            raise ValueError(f"invalid oracle PC {pc:#x}")
         ins=program[pc//4]; op=ins&127; rd=(ins>>7)&31; f3=(ins>>12)&7
         a=regs[(ins>>15)&31]; b=regs[(ins>>20)&31]; nxt=pc+4
         if op==0x13:
             imm=ins>>20; imm=imm-4096 if imm&2048 else imm
             regs[rd]=(a+imm)&MASK
+        elif op in (0x17, 0x37):
+            regs[rd] = ((ins & 0xfffff000) + (pc if op == 0x17 else 0)) & MASK
+        elif op == 0x67 and f3 == 0:
+            imm = ins >> 20
+            if imm & 2048:
+                imm -= 4096
+            nxt = ((a + imm) & MASK) & ~1
+            regs[rd] = pc + 4
+        elif op == 0x23 and f3 == 2:
+            offset = ((ins >> 25) << 5) | ((ins >> 7) & 31)
+            memory[a + offset] = b
+        elif op == 0x03 and f3 == 2:
+            regs[rd] = memory[a + (ins >> 20)]
         elif op==0x33:
             sh=b&31
             if f3==0: val=a-b if ins>>30&1 else a+b
@@ -51,7 +74,8 @@ def run_case(name,program):
 
 def main():
     (ROOT/'build').mkdir(exist_ok=True)
-    src=[str(p.relative_to(ROOT)) for p in (ROOT/'rtl').glob('*.sv')]
+    rtl = Path(os.environ.get('RV_ORACLE_RTL', ROOT / 'rtl'))
+    src=[str(p) for p in rtl.glob('*.sv')]
     subprocess.run(['iverilog','-g2012','-s','tb_oracle','-o','build/oracle',*src,'tb/tb_oracle.sv'],cwd=ROOT,check=True)
     # All six conditions, both outcomes, including signed/unsigned disagreement.
     conditions=[(0,1,1),(1,1,2),(4,-1,1),(5,1,-1),(6,1,-1),(7,-1,1)]
@@ -65,16 +89,29 @@ def main():
             # Leave each result live through termination so overwrites cannot hide it.
             consumer=(1<<15 if source==1 else 1<<20)|(3<<7)|0x33
             run_case(f'dependency_gap_{gap}_rs{source}',[addi(1,0,73)]+[0x13]*gap+[consumer])
+    run_case('jalr_mask_link_forward_flush', [
+        addi(1, 0, 21), jalr(1, 1, -4), addi(2, 0, 99), addi(3, 0, 98),
+        addi(4, 1, 0),
+    ])
+    run_case('load_to_jalr', [
+        addi(6, 0, 25), (6 << 20) | (2 << 12) | 0x23,
+        (2 << 12) | (5 << 7) | 0x03, jalr(7, 5, 0),
+        addi(2, 0, 99), addi(3, 0, 98), addi(8, 7, 0),
+    ])
     for seed in range(20):
         rng=random.Random(seed); program=[addi(i,0,rng.randrange(-2048,2048)) for i in range(1,16)]
         for _ in range(96):
             rd=rng.randrange(16); r1=rng.randrange(16); r2=rng.randrange(16)
-            if rng.randrange(3)==0: ins=addi(rd,r1,rng.randrange(-2048,2048))
+            slot = rng.randrange(5)
+            if slot == 0:
+                ins = addi(rd, r1, rng.randrange(-2048, 2048))
+            elif slot in (1, 2):
+                ins = upper((0x17, 0x37)[slot - 1], rd, rng.randrange(1 << 20))
             else:
                 f3=rng.randrange(8); f7=32 if f3 in (0,5) and rng.randrange(2) else 0
                 ins=(f7<<25)|(r2<<20)|(r1<<15)|(f3<<12)|(rd<<7)|0x33
             program.append(ins)
         run_case(f'random_seed_{seed}',program)
-    print('PASS: 12 branch + 12 dependency-distance + 20 arithmetic programs')
+    print('PASS: 12 branch + 12 dependency-distance + 2 JALR + 20 mixed arithmetic/upper-immediate programs')
 
 if __name__=='__main__': main()

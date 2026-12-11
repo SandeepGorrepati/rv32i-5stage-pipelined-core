@@ -15,9 +15,12 @@ assign id_uses_rs2 =
     (op_d == 7'b0100011) ||  // SW
     (op_d == 7'b1100011);    // BEQ
 
+wire id_uses_rs1 = id_uses_rs2 || op_d == 7'h13 ||
+                   op_d == 7'h03 || op_d == 7'h67;
+
 assign load_use_hazard =
     idex_is_load &&
     (idex_rd != 5'd0) &&
-    ((idex_rd == rs1_d) || (id_uses_rs2 && (idex_rd == rs2_d)));
+    ((id_uses_rs1 && (idex_rd == rs1_d)) || (id_uses_rs2 && (idex_rd == rs2_d)));
 
 endmodule
