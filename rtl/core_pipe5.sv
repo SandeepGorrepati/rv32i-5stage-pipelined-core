@@ -2,7 +2,7 @@
 // RV32I 5-stage pipeline
 // IF -> ID -> EX -> MEM -> WB
 // Includes forwarding + load-use hazard stall
-// Control hazard fix: flushes both IF/ID and ID/EX on taken branch / JAL
+// Control hazard fix: flushes both IF/ID and ID/EX on a taken branch, JAL, or JALR
 
 module core_pipe5 #(
   parameter XLEN = 32,
@@ -71,6 +71,11 @@ module core_pipe5 #(
 
   wire [31:0] rf_rd1, rf_rd2;
 
+  // ---------------- MEM/WB ----------------
+  reg [31:0] memwb_wdata;
+  reg [4:0]  memwb_rd;
+  reg        memwb_we;
+
   // ---------------- WB -> regfile ----------------
   // MEM/WB drives the falling-edge register file directly.
   // An extra WB register delays writes and breaks distance-three dependencies.
@@ -130,11 +135,6 @@ module core_pipe5 #(
   reg        exmem_regwrite;
   reg        exmem_is_load;
   reg        exmem_is_store;
-
-  // ---------------- MEM/WB ----------------
-  reg [31:0] memwb_wdata;
-  reg [4:0]  memwb_rd;
-  reg        memwb_we;
 
   wire [31:0] dmem_rdata = dmem[exmem_alu[($clog2(DMEM_WORDS)+1):2]];
 
