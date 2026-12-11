@@ -20,3 +20,7 @@ Initial hazard policy (v0):
   - MEM/WB -> EX
 - Branch resolved in EX:
   - If taken: flush IF/ID and ID/EX, set PC to target
+
+## Upper immediates and indirect jumps
+
+LUI and AUIPC put the upper immediate on the ALU B input. LUI uses zero for A, and AUIPC uses the instruction's own ID/EX PC. Their normal ALU results follow the existing forwarding path. JALR adds a sign-extended immediate to the forwarded rs1, clears target bit zero, and uses the JAL redirect/squash path while writing PC+4. This core expects a four-byte aligned target. The interlock uses opcode source participation so upper-immediate fields never masquerade as register dependencies.

@@ -64,3 +64,7 @@ PASS: 12 branch + 12 dependency-distance + 20 arithmetic programs
 
 These are observed excerpts, not illustrative expected output. Passing this finite suite does not establish exhaustive correctness.
 
+
+## 2026-12-11 extension
+
+Code commit `e915b16` passed Icarus 11.0 (six legacy cases, 14 custom compliance cases, retirement, decode, and 46 oracle programs), Verilator 5.055 lint with the repository warning options, and Yosys 0.9 SAT on the interlock unit. The JALR bit-mask mutation was rejected by the directed oracle. The SAT scope is the combinational hazard unit.

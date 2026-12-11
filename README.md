@@ -3,19 +3,19 @@
 ![Functional regression](https://github.com/SandeepGorrepati/rv32i-5stage-pipelined-core/actions/workflows/regression.yml/badge.svg)
 ![RTL lint](https://github.com/SandeepGorrepati/rv32i-5stage-pipelined-core/actions/workflows/lint.yml/badge.svg)
 
-An educational SystemVerilog processor with forwarding, a load-use stall, branch/JAL redirects, pipeline valid bits, and self-checking verification. The primary deliverable is a reproducible implementation with tests that expose and prevent real bugs.
+An educational SystemVerilog processor with forwarding, a load-use stall, branch, JAL, and JALR redirects, pipeline valid bits, and self-checking verification. The primary deliverable is a reproducible implementation with tests that expose and prevent real bugs.
 
 ## Implemented scope
 
 - R-type ADD/SUB, AND/OR/XOR, SLL/SRL/SRA, SLT/SLTU.
-- Immediate arithmetic/logical/shift operations, aligned LW/SW, JAL.
+- Immediate arithmetic/logical/shift operations, aligned LW/SW, LUI, AUIPC, JAL, and JALR with word-aligned targets.
 - All six conditional branches: BEQ/BNE/BLT/BGE/BLTU/BGEU.
 - EX/MEM and MEM/WB forwarding, one-cycle load-use stalls, wrong-path flushes.
 - x0 reads as zero; writes to x0 are discarded.
 - Pipeline-valid retirement counts include real NOPs, branches, stores, and x0 writes. Reset/stall/flush bubbles are excluded.
 - Unsupported opcode/funct encodings raise an `illegal_insn` indication and suppress their register, memory, branch, and retirement effects.
 
-This is not a complete RV32I implementation or an ISA-certified core. LUI, AUIPC, JALR, byte/halfword memory operations, traps, CSRs, interrupts, caches, misalignment handling, and privilege are not implemented. Illegal instructions produce an indication, not an architectural trap. Word-addressed memories are finite and high address bits are truncated. Use the default 32-bit datapath; arbitrary XLEN values are not validated.
+This is not a complete RV32I implementation or an ISA-certified core. Byte/halfword memory operations, traps, CSRs, interrupts, caches, misalignment handling, and privilege are not implemented. Illegal instructions produce an indication, not an architectural trap. Word-addressed memories are finite and high address bits are truncated. Use the default 32-bit datapath; arbitrary XLEN values are not validated.
 
 ## Reproduce with free tools
 
@@ -40,9 +40,11 @@ GitHub Actions executes these commands and retains logs. Any data mismatch or wa
 | Existing regression | Six directed ALU, branch, forwarding, load-use, and store-forward cases |
 | Retirement | Ordered PCs through NOP/x0, store, taken branch, JAL, flushed writes, load-use, and reset |
 | Decode | Five unsupported encodings must raise indications without architectural side effects |
-| Python instruction oracle | 12 branch programs, 12 dependency-distance programs, 20 deterministic arithmetic programs; compare all nonzero registers |
+| Hazard checks | Assert IF/ID hold and ID/EX bubble on a load-use stall, plus both younger-stage invalidations on redirect |
+| Hazard SAT | All input combinations of the combinational opcode/operand interlock |
+| Python instruction oracle | 12 branch programs, 12 dependency-distance programs, 2 directed JALR programs, 20 mixed arithmetic/upper-immediate programs. Compare all nonzero registers |
 
-The instruction oracle decodes machine words and computes final state using Python integers, independently of pipeline scheduling. Its random programs use ADDI and R-type operations; they do not claim randomized coverage of every supported instruction. The legacy `compliance/` directory contains custom tests, not the official RISC-V architectural certification suite.
+The instruction oracle decodes machine words and computes final state using Python integers, independently of pipeline scheduling. Its random programs mix ADDI, R-type operations, LUI, and AUIPC. Directed JALR cases exercise the signed offset, low-bit clearing, a load dependency, link writeback, and wrong-path suppression. Removing JALR target bit clearing makes the directed case fail. The oracle compares final GPR values. The legacy `compliance/` directory contains custom tests, not the official RISC-V architectural certification suite.
 
 ## Bugs found and fixed
 
