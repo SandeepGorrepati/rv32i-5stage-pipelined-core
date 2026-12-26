@@ -18,7 +18,7 @@ def branch(f3):
     # rs1=x1, rs2=x2, offset=8
     return (2<<20)|(1<<15)|(f3<<12)|(8<<7)|0x63
 
-def execute(program):
+def execute(program, trace):
     regs=[0]*32; memory={}; pc=0; count=0
     terminal = (len(program) - 1) * 4
     while pc != terminal:
@@ -57,19 +57,40 @@ def execute(program):
             taken={0:a==b,1:a!=b,4:signed(a)<signed(b),5:signed(a)>=signed(b),6:a<b,7:a>=b}[f3]
             if taken: nxt=pc+8
         else: raise ValueError(hex(ins))
-        regs[0]=0; pc=nxt; count+=1
+        regs[0]=0
+        trace.append((pc, *regs[1:]))
+        pc=nxt; count+=1
         if count>1000: raise RuntimeError('oracle failed to terminate')
+    trace.append((terminal, *regs[1:]))
     return regs
 
-def run_case(name,program):
+def run_case(name,program,negative=False):
     program=program+[0x0000006f] # JAL x0,0 is the terminal sentinel
-    regs=execute(program)
+    trace=[]
+    regs=execute(program,trace)
+    (ROOT/'build/retire.trace').write_text(''.join(
+        ' '.join(f'{v:08x}' for v in row)+'\n' for row in trace))
+    if negative:
+        # Change only the DUT stimulus. The second ADDI overwrites the bad x1.
+        program[0]=addi(1,0,8)
     padded=program+[0x13]*(256-len(program))
     (ROOT/'build/oracle.hex').write_text(''.join(f'{i:08x}\n' for i in padded))
     (ROOT/'build/expected.hex').write_text(''.join(f'{i:08x}\n' for i in regs))
-    result=subprocess.run(['vvp','build/oracle',f'+terminal={(len(program)-1)*4}'],cwd=ROOT,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=10)
+    def simulate(*flags):
+        return subprocess.run(['vvp','build/oracle',f'+terminal={(len(program)-1)*4}',*flags],
+                              cwd=ROOT,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=10)
+    if negative:
+        baseline=simulate()
+        if baseline.returncode or 'PASS: full register state' not in baseline.stdout:
+            raise RuntimeError(baseline.stdout)
+    result=simulate('+check_trace')
+    if negative:
+        if not result.returncode or 'retire step=0 pc=00000000 x1 got=00000008 expected=00000007' not in result.stdout:
+            raise RuntimeError(result.stdout)
+        print('PASS: final state missed overwritten x1 error; trace caught step 0')
+        return
     print(name,result.stdout.strip(),flush=True)
-    if result.returncode or 'PASS: full register state' not in result.stdout:
+    if result.returncode or f"TRACE PASS: {len(trace)-1} instructions plus sentinel" not in result.stdout or 'PASS: full register state' not in result.stdout:
         raise RuntimeError(f'{name} failed')
 
 def main():
@@ -77,6 +98,7 @@ def main():
     rtl = Path(os.environ.get('RV_ORACLE_RTL', ROOT / 'rtl'))
     src=[str(p) for p in rtl.glob('*.sv')]
     subprocess.run(['iverilog','-g2012','-s','tb_oracle','-o','build/oracle',*src,'tb/tb_oracle.sv'],cwd=ROOT,check=True)
+    run_case("overwritten_x1",[addi(1,0,7),addi(1,0,9)],negative=True)
     # All six conditions, both outcomes, including signed/unsigned disagreement.
     conditions=[(0,1,1),(1,1,2),(4,-1,1),(5,1,-1),(6,1,-1),(7,-1,1)]
     for f3,a,b in conditions:
