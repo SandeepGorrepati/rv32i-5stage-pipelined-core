@@ -7,6 +7,37 @@ module tb_oracle;
   core_pipe5 #(.IMEM_WORDS(256),.IMEM_HEX("build/oracle.hex")) dut(.clk(clk),.rst(rst),.pc(pc),.illegal_insn(illegal),.dbg_x10(x10));
   reg [31:0] expected[0:31];
   integer terminal,i;
+  integer trace_fd, step=0, lane, fields;
+  reg [31:0] ref_pc, ref_value;
+  initial begin : trace_check
+  if ($test$plusargs("check_trace")) begin
+    trace_fd=$fopen("build/retire.trace","r");
+    if (!trace_fd) $fatal(1,"missing retirement trace");
+    wait(!rst);
+    forever begin
+      @(negedge clk);
+      #1; // Register file writes on the falling edge. Sample after NBA.
+      if (dut.memwb_valid) begin
+        fields=$fscanf(trace_fd,"%h",ref_pc);
+        if (fields!=1 || dut.memwb_pc !== ref_pc)
+          $fatal(1,"retire step=%0d pc=%h expected=%h",step,dut.memwb_pc,ref_pc);
+        for(lane=1;lane<32;lane=lane+1) begin
+          fields=$fscanf(trace_fd,"%h",ref_value);
+          if (fields!=1 || dut.u_rf.regs[lane] !== ref_value)
+            $fatal(1,"retire step=%0d pc=%h x%0d got=%h expected=%h",
+                   step,ref_pc,lane,dut.u_rf.regs[lane],ref_value);
+        end
+        if (ref_pc==terminal) begin
+          if ($fscanf(trace_fd,"%h",ref_value)!=-1) $fatal(1,"extra retirement trace data");
+          $fclose(trace_fd);
+          $display("TRACE PASS: %0d instructions plus sentinel",step);
+          disable trace_check;
+        end
+        step=step+1;
+      end
+    end
+  end
+  end
   initial begin
     if(!$value$plusargs("terminal=%d",terminal)) $fatal(1,"terminal missing");
     $readmemh("build/expected.hex",expected);
