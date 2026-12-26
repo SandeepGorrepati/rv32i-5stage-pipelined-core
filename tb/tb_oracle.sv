@@ -28,7 +28,10 @@ module tb_oracle;
                    step,ref_pc,lane,dut.u_rf.regs[lane],ref_value);
         end
         if (ref_pc==terminal) begin
-          if ($fscanf(trace_fd,"%h",ref_value)!=-1) $fatal(1,"extra retirement trace data");
+          fields=$fgetc(trace_fd);
+          while (fields==10 || fields==13 || fields==32 || fields==9)
+            fields=$fgetc(trace_fd);
+          if (fields!=-1) $fatal(1,"extra retirement trace data");
           $fclose(trace_fd);
           $display("TRACE PASS: %0d instructions plus sentinel",step);
           disable trace_check;
